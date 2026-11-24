@@ -13,11 +13,16 @@ namespace
 {
 
 /* Verify that the rules on the L4 header apply to the first fragment of an IPv6
- * packet. The other fragments don't start with the L4 header: the rules on the
- * L4 header don't apply to them, so the policy decides.
+ * packet, and that the parser drops a first fragment too short for the L4
+ * header. Linux drops such a first fragment when it reassembles the packet (RFC
+ * 8200, section 4.5), but a host can forward it without reassembling it.
+ *
+ * The other fragments don't start with the L4 header: the rules on the L4
+ * header don't apply to them, so the policy decides.
  *
  * Each chain drops the packets that its rule matches: rule 0 counts them. The
- * policy accepts the other packets. */
+ * policy accepts the other packets, and the parser drops the truncated first
+ * fragment. */
 
 constexpr uint16_t dport = 22;
 
@@ -26,6 +31,16 @@ bft::Packet pkt_first_frag()
 {
     return bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Fragment {.more = true} /
            bft::TCP {.dport = dport};
+}
+
+// First fragment with the first 8 bytes of the TCP header
+bft::Packet pkt_tiny_first_frag()
+{
+    auto pkt = bft::Ethernet {} / bft::IPv6 {.payload_len = 16} /
+               bft::IPv6Fragment {.more = true} / bft::TCP {.dport = dport};
+    pkt.len = bft::Ethernet::size() + bft::IPv6::size() +
+              bft::IPv6Fragment::size() + 8;
+    return pkt;
 }
 
 // Second fragment, at offset 8, whose data looks like a TCP header
@@ -48,6 +63,7 @@ void ipv6_frag_tcp_dport(void ** /* state */)
                         bf_counter()),
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
+            {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
         });
 }
@@ -65,6 +81,7 @@ void ipv6_frag_nexthdr_tcp(void ** /* state */)
                         bf_counter()),
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
+            {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
         });
 }

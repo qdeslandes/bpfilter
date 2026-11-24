@@ -13,11 +13,16 @@ namespace
 {
 
 /* Verify that the rules on the L4 header apply to the first fragment of an IPv4
- * packet. The other fragments don't start with the L4 header: the rules on the
- * L4 header don't apply to them, so the policy decides.
+ * packet, and that the parser drops a first fragment too short for the L4
+ * header: Linux reassembles such a fragment, so the rules on the L4 header
+ * would not apply to the reassembled packet (RFC 1858).
+ *
+ * The other fragments don't start with the L4 header: the rules on the L4
+ * header don't apply to them, so the policy decides.
  *
  * The chain drops the packets that its rule matches: rule 0 counts them. The
- * policy accepts the other packets. */
+ * policy accepts the other packets, and the parser drops the truncated first
+ * fragment. */
 
 constexpr uint16_t dport = 22;
 
@@ -26,6 +31,15 @@ bft::Packet pkt_first_frag()
 {
     return bft::Ethernet {} / bft::IPv4 {.more = true} /
            bft::TCP {.dport = dport};
+}
+
+// First fragment with the first 8 bytes of the TCP header
+bft::Packet pkt_tiny_first_frag()
+{
+    auto pkt = bft::Ethernet {} / bft::IPv4 {.tot_len = 28, .more = true} /
+               bft::TCP {.dport = dport};
+    pkt.len = bft::Ethernet::size() + bft::IPv4::size() + 8;
+    return pkt;
 }
 
 // Second fragment, at offset 8, whose data looks like a TCP header
@@ -48,6 +62,7 @@ void ipv4_frag_tcp_dport(void ** /* state */)
                         bf_counter()),
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
+            {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
         });
 }

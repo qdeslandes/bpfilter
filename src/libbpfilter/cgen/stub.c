@@ -29,7 +29,6 @@
 
 #include "cgen/codegen.h"
 #include "cgen/jmp.h"
-#include "cgen/printer.h"
 #include "cgen/swich.h"
 #include "filter.h"
 
@@ -409,30 +408,18 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l4)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    /* If the function call failed (e.g. the packet is too short), continue as
-     * if the L4 protocol was not supported: the rules and the chain policy
-     * still apply. */
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+    /* If the packet is too short for the L4 header, drop it. Linux drops such
+     * a packet, unless it's an IPv4 first fragment: Linux accepts it and
+     * reassembles the packet. bpfilter can't filter such a packet properly
+     * yet: the first fragment can contain the ports while the next one
+     * contains the TCP flags, and the rules on the L4 header don't apply to
+     * the fragments other than the first one. */
+    r = _bf_stub_parser_drop_unless(program,
+                                    BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+    if (r)
+        return r;
 
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L4 dynamic pointer slice");
-
-        /* No L4 protocol (r8 = IPPROTO_NONE) and no L4 header (r0 = NULL, the
-         * calls above overwrote r0). */
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, 0));
-    }
-
-    // Store the L4 header address (NULL on failure) into the runtime context
+    // Store the L4 header address into the runtime context
     EMIT(program,
          BPF_STX_MEM(BPF_DW, BPF_REG_10, BPF_REG_0, BF_PROG_CTX_OFF(l4_hdr)));
 
