@@ -89,8 +89,9 @@ enum bf_elfstub_id
      * **Parameters**
      * - `ctx`: address of the `bf_runtime` context of the program.
      *
-     * **Return** The protocol after the extension headers on success, or -1 if
-     *            the packet is malformed.
+     * **Return** The protocol after the extension headers on success,
+     *            `IPPROTO_NONE` if no L4 header is present (e.g. non-first
+     *            fragments), or -1 if the packet is malformed.
      */
     BF_ELFSTUB_PARSE_IPV6,
 

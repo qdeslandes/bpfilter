@@ -47,7 +47,7 @@
  * - @c r1 to @c r5 (included): general purpose registers
  * - @c r6 : address of the header currently filtered on
  * - @c r7 : L3 protocol ID
- * - @c r8 : L4 protocol ID
+ * - @c r8 : L4 protocol ID, or `IPPROTO_NONE` if the packet has no L4 header
  * - @c r9 : unused
  * - @c r10 : frame pointer
  *
@@ -76,9 +76,10 @@
  * packet: processing L2 will provide us with information about L3, and so on. The
  * logic used to process layer X is responsible for discovering layer X+1: the L2
  * header preprocessing logic will discover the L3 protocol ID. When processing
- * layer X, if the protocol is not supported, the protocol ID is reset to 0 (so
- * we won't execute the rules for this layer) and subsequent layers are not
- * processed (because we can't discover their protocol).
+ * layer X, if the protocol is not supported, the protocol ID is reset to 0
+ * (`IPPROTO_NONE` for L4, as 0 is `IPPROTO_HOPOPTS`), so we won't execute the
+ * rules for this layer, and subsequent layers are not processed (because we
+ * can't discover their protocol).
  *
  * For example, assuming IPv6 and TCP are the only supported protocols:
  * - L2 processing: discover the packet's ethertype (IPv6), and store it into
@@ -95,7 +96,7 @@
  * - L3 processing: the protocol ID in @c r7 is supported (IPv6), so a slice is
  *   created, and the L4 protocol ID is read from the IPV6 header into @c r8 .
  * - L4 processing: the protocol ID in @c r8 is no supported (TCP), @c r8 is
- *   set to 0 and we stop processing this layer.
+ *   set to `IPPROTO_NONE` and we stop processing this layer.
  * - The program can now start executing the rules. No layer 4 rule will be
  *   executed as @c r8 won't match any protocol ID.
  */

@@ -28,6 +28,7 @@ namespace
 
 // Header length in 32-bit words when no options are present.
 constexpr uint8_t kIPv4IHL = 5;
+constexpr uint16_t kIPv4MoreFragments = 0x2000; // IP_MF
 constexpr uint8_t kTCPDataOffset = 5;
 constexpr uint8_t kTrafficClassLowMask = 0x0f;
 // Size of the IPv6 extension headers built by the packet builder.
@@ -115,6 +116,7 @@ size_t IPv4::write(uint8_t *buf, uint8_t proto, size_t payload) const
     hdr.tos = tos;
     hdr.tot_len = htons(tot_len.value_or(sizeof(hdr) + payload));
     hdr.id = htons(id);
+    hdr.frag_off = htons((more ? kIPv4MoreFragments : 0) | frag_offset);
     hdr.ttl = ttl;
     hdr.protocol = proto;
     hdr.saddr = htonl(saddr.addr);
@@ -168,8 +170,11 @@ size_t IPv6Fragment::size()
 
 size_t IPv6Fragment::write(uint8_t *buf, uint8_t proto) const
 {
-    const std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, reserved};
+    // The Fragment Offset is followed by 2 reserved bits and the M flag
+    const uint16_t frag_off = htons((offset << 3) | (more ? 1 : 0));
+    std::array<uint8_t, kIPv6ExtHdrLen> hdr = {proto, reserved};
 
+    std::memcpy(&hdr[2], &frag_off, sizeof(frag_off));
     std::memcpy(buf, hdr.data(), hdr.size());
     return hdr.size();
 }

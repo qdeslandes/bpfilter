@@ -86,6 +86,12 @@ struct IPv4
     /// Total Length value override. If unset, use the actual total length.
     std::optional<uint16_t> tot_len = std::nullopt;
 
+    /// MF flag: more fragments follow.
+    bool more = false;
+
+    /// Fragment Offset, in 8-byte units.
+    uint16_t frag_offset = 0;
+
     static constexpr uint16_t ether_type = 0x0800;
     static constexpr uint8_t ip_proto = 4; // IPPROTO_IPIP
 
@@ -143,11 +149,17 @@ struct IPv6HopByHop
 };
 
 /**
- * @brief IPv6 Fragment header for a single fragment (offset 0, M flag unset).
+ * @brief IPv6 Fragment header. By default, describes a single fragment.
  */
 struct IPv6Fragment
 {
     uint8_t reserved = 0;
+
+    /// M flag: more fragments follow.
+    bool more = false;
+
+    /// Fragment Offset, in 8-byte units.
+    uint16_t offset = 0;
 
     static constexpr uint8_t ip_proto = 44; // IPPROTO_FRAGMENT
 

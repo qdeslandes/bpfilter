@@ -927,9 +927,10 @@ int bf_codegen_generate(struct bf_codegen *program)
     EMIT(program,
          BPF_STX_MEM(BPF_DW, BPF_REG_10, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
 
-    // Reset the protocol ID registers
+    /* Reset the protocol ID registers. IPPROTO_NONE denotes a packet without
+     * an L4 header: 0 is IPPROTO_HOPOPTS. */
     EMIT(program, BPF_MOV64_IMM(BPF_REG_7, 0));
-    EMIT(program, BPF_MOV64_IMM(BPF_REG_8, 0));
+    EMIT(program, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
 
     // If at least one rule logs the matched packets, populate ctx->log_map
     if (program->runtime.chain->flags & BF_FLAG(BF_CHAIN_LOG)) {

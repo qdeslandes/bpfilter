@@ -45,6 +45,19 @@ static void meta_l4_proto_eq(void **state)
 
     bft_assert_counter_eq("test_meta_l4_proto", 0, 1, -1);
 
+    // Non-first fragment -> no L4 header, not Hop-by-Hop (0) -> ACCEPT
+    auto next_frag =
+        bft::Ethernet() / bft::IPv4 {.frag_offset = 1} / bft::TCP {};
+    bft::assert_prog_run(
+        bf::Chain("test_meta_l4_proto", test->hook(), BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_DROP,
+                        {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                     bft_u16_payload(0))},
+                        bf_counter()),
+        {
+            {next_frag, BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
+        });
+
     // Negation
     BFT_CHAIN_SET(
         bf::Chain("test_meta_l4_proto", test->hook(), BF_VERDICT_ACCEPT)

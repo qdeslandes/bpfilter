@@ -7,12 +7,16 @@
 #include <linux/in.h>
 #include <linux/ipv6.h>
 
+#include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <stddef.h>
 
 #include "cgen/runtime.h"
 
 #define BF_IPV6_EXT_MAX_CHAIN 6
+
+// Fragment Offset field of the Fragment header, before the M flag
+#define BF_IPV6_FRAG_OFFSET_MASK 0xfff8
 
 int bf_parse_ipv6(struct bf_runtime *ctx)
 {
@@ -25,6 +29,8 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
     for (int i = 0; i < BF_IPV6_EXT_MAX_CHAIN; ++i) {
         struct ipv6_opt_hdr _ext;
         struct ipv6_opt_hdr *ext;
+        __be16 _off;
+        __be16 *off;
 
         switch (next_hdr_type) {
         case IPPROTO_HOPOPTS:
@@ -58,6 +64,17 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (next_hdr_type == IPPROTO_AH) {
             ctx->l4_offset += (ext->hdrlen + 2) * 4;
         } else if (next_hdr_type == IPPROTO_FRAGMENT) {
+            /* A fragment other than the first one doesn't start with the L4
+             * header: process it as if it had no L4 protocol. */
+            off = bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset + 2, &_off,
+                                   sizeof(_off));
+            if (!off)
+                return -1;
+            if (*off & bpf_htons(BF_IPV6_FRAG_OFFSET_MASK)) {
+                ctx->ipv6_eh = eh;
+                return IPPROTO_NONE;
+            }
+
             // Fixed size: the second byte is reserved, not a length
             ctx->l4_offset += 8;
         } else {

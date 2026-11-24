@@ -37,6 +37,9 @@
     (BF_FLAGS(IPPROTO_HOPOPTS, IPPROTO_ROUTING, IPPROTO_FRAGMENT, IPPROTO_ESP, \
               IPPROTO_AH, IPPROTO_DSTOPTS))
 
+// Fragment Offset field of the IPv4 header, after the flags
+#define _BF_IPV4_FRAG_OFFSET_MASK 0x1fffU
+
 /**
  * @brief Generate code to drop the packet unless a condition is true.
  *
@@ -280,6 +283,15 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                                   BF_PROG_CTX_OFF(l4_offset)));
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_8, BPF_REG_0,
                                   offsetof(struct iphdr, protocol)));
+
+        /* A fragment other than the first one doesn't start with the L4
+         * header: process it as if it had no L4 protocol. */
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_1, BPF_REG_0,
+                                  offsetof(struct iphdr, frag_off)));
+        EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1,
+                                    htobe16(_BF_IPV4_FRAG_OFFSET_MASK)));
+        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_1, 0, 1));
+        EMIT(program, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
     }
 
     {
@@ -376,13 +388,14 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmphdr)));
         EMIT_SWICH_OPTION(&swich, IPPROTO_ICMPV6,
                           BPF_MOV64_IMM(BPF_REG_4, sizeof(struct icmp6hdr)));
-        EMIT_SWICH_DEFAULT(&swich, BPF_MOV64_IMM(BPF_REG_8, 0));
+        EMIT_SWICH_DEFAULT(&swich, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
 
         r = bf_swich_generate(&swich);
         if (r)
             return r;
     }
-    _ = bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, 0, 0));
+    _ = bf_jmpctx_get(program,
+                      BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_NONE, 0));
 
     EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l4_size)));
@@ -413,9 +426,9 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
         if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
             EMIT_PRINT(program, "failed to create L4 dynamic pointer slice");
 
-        /* No L4 protocol (r8 = 0) and no L4 header (r0 = NULL, the calls
-         * above overwrote r0). */
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_8, 0));
+        /* No L4 protocol (r8 = IPPROTO_NONE) and no L4 header (r0 = NULL, the
+         * calls above overwrote r0). */
+        EMIT(program, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
         EMIT(program, BPF_MOV64_IMM(BPF_REG_0, 0));
     }
 
