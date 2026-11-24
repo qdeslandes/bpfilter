@@ -158,6 +158,13 @@ struct bf_runtime
     __u8 l3_size;
     __u8 l4_size;
 
+    /** L4 protocol announced by the packet: the IPv4 Protocol, or the last
+     * IPv6 Next Header. Unlike `r8`, it isn't `IPPROTO_NONE` if the parser
+     * doesn't support this protocol or doesn't read its header, as for a
+     * fragment other than the first one. Only compare it: use `r8` to know
+     * if the L4 header is available. */
+    __u8 l4_proto;
+
     /** Offset of the layer 3 protocol header. */
     __u32 bf_aligned(8) l3_offset;
 

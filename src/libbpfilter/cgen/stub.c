@@ -213,6 +213,10 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
     assert(program);
 
+    // Packets without a supported L3 header have no L4 protocol
+    EMIT(program, BPF_ST_MEM(BPF_B, BPF_REG_10, BF_PROG_CTX_OFF(l4_proto),
+                             IPPROTO_NONE));
+
     /* Keep the EtherType in r7 for meta.l3_proto. A zero size in r4 skips
      * the header read when the EtherType is neither IPv4 nor IPv6. */
     {
@@ -282,6 +286,8 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                                   BF_PROG_CTX_OFF(l4_offset)));
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_8, BPF_REG_0,
                                   offsetof(struct iphdr, protocol)));
+        EMIT(program, BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_8,
+                                  BF_PROG_CTX_OFF(l4_proto)));
 
         /* A fragment other than the first one doesn't start with the L4
          * header: process it as if it had no L4 protocol. */
@@ -353,6 +359,8 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         bf_jmpctx_cleanup(&noehjmp);
 
         // Process IPv6 header, no EH (BPF_REG_8 already contains nexthdr)
+        EMIT(program, BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_8,
+                                  BF_PROG_CTX_OFF(l4_proto)));
         EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
                                   BF_PROG_CTX_OFF(l3_offset)));
         EMIT(program,

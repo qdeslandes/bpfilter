@@ -58,6 +58,27 @@ static void meta_l4_proto_eq(void **state)
             {next_frag, BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
         });
 
+    BFT_CHAIN_SET(
+        bf::Chain("test_meta_l4_proto", test->hook(), BF_VERDICT_ACCEPT)
+        << bf::Rule(BF_VERDICT_DROP,
+                    {bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                 bft_u16_payload(bft::IPv4::ip_proto))},
+                    bf_counter()));
+
+    // IPv4 over IPv4 -> l4_proto=4, whose header isn't parsed -> DROP
+    bft_assert_prog_run("test_meta_l4_proto", test->hook(),
+                        bft::Ethernet() / bft::IPv4 {} / bft::IPv4 {} /
+                            bft::TCP {},
+                        test->verdictDrop());
+
+    // IPv4 over IPv6 after a Hop-by-Hop header -> l4_proto=4 -> DROP
+    bft_assert_prog_run("test_meta_l4_proto", test->hook(),
+                        bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} /
+                            bft::IPv4 {} / bft::TCP {},
+                        test->verdictDrop());
+
+    bft_assert_counter_eq("test_meta_l4_proto", 0, 2, -1);
+
     // Negation
     BFT_CHAIN_SET(
         bf::Chain("test_meta_l4_proto", test->hook(), BF_VERDICT_ACCEPT)

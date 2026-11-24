@@ -87,7 +87,9 @@ enum bf_elfstub_id
      * `int bf_parse_ipv6(struct bf_runtime *ctx)`
      *
      * **Parameters**
-     * - `ctx`: address of the `bf_runtime` context of the program.
+     * - `ctx`: address of the `bf_runtime` context of the program. On
+     *   success, its `l4_proto` is set to the protocol announced after the
+     *   extension headers, even for a fragment other than the first one.
      *
      * **Return** The protocol after the extension headers on success,
      *            `IPPROTO_NONE` if no L4 header is present (e.g. non-first

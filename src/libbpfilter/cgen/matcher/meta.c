@@ -130,8 +130,10 @@ int bf_matcher_generate_meta(struct bf_codegen *program,
         return bf_cmp_value(program, matcher, &be_val, 2, BPF_REG_7);
     }
     case BF_MATCHER_META_L4_PROTO:
+        EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l4_proto)));
         return bf_cmp_value(program, matcher, bf_matcher_payload(matcher), 1,
-                            BPF_REG_8);
+                            BPF_REG_1);
     case BF_MATCHER_META_PROBABILITY:
         return _bf_matcher_generate_meta_probability(program, matcher);
     case BF_MATCHER_META_FLOW_PROBABILITY:

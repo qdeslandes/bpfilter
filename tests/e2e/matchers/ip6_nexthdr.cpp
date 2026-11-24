@@ -58,6 +58,27 @@ static void ip6_nexthdr_eq(void **state)
 
     bft_assert_counter_eq("test_ip6_nexthdr", 0, 3, -1);
 
+    BFT_CHAIN_SET(
+        bf::Chain("test_ip6_nexthdr", test->hook(), BF_VERDICT_ACCEPT)
+        << bf::Rule(BF_VERDICT_DROP,
+                    {bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                 {bft::IPv4::ip_proto})},
+                    bf_counter()));
+
+    // IPv4 over IPv6 -> nexthdr=4, whose header isn't parsed -> DROP
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
+                        bft::Ethernet() / bft::IPv6 {} / bft::IPv4 {} /
+                            bft::TCP {},
+                        test->verdictDrop());
+
+    // IPv4 after a Hop-by-Hop header -> nexthdr=4 -> DROP
+    bft_assert_prog_run("test_ip6_nexthdr", test->hook(),
+                        bft::Ethernet() / bft::IPv6 {} / bft::IPv6HopByHop {} /
+                            bft::IPv4 {} / bft::TCP {},
+                        test->verdictDrop());
+
+    bft_assert_counter_eq("test_ip6_nexthdr", 0, 2, -1);
+
     // Negation
     BFT_CHAIN_SET(bf::Chain("test_ip6_nexthdr", test->hook(), BF_VERDICT_ACCEPT)
                   << bf::Rule(BF_VERDICT_DROP,

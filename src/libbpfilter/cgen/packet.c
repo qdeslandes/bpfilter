@@ -252,9 +252,10 @@ _bf_matcher_pkt_generate_ip6_nexthdr(struct bf_codegen *program,
         eh_mask = BF_IPV6_EH_MH_MASK;
         break;
     default:
-        /* check l4 protocols using `BPF_REG_8` */
+        EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l4_proto)));
         EMIT_FIXUP_JMP_NEXT_RULE(program,
-                                 BPF_JMP_IMM(jmp_op, BPF_REG_8, ehdr, 0));
+                                 BPF_JMP_IMM(jmp_op, BPF_REG_1, ehdr, 0));
         return 0;
     }
 

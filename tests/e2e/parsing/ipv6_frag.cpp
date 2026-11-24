@@ -18,7 +18,9 @@ namespace
  * 8200, section 4.5), but a host can forward it without reassembling it.
  *
  * The other fragments don't start with the L4 header: the rules on the L4
- * header don't apply to them, so the policy decides.
+ * header don't apply to them, so the policy decides. ip6.nexthdr and
+ * meta.l4_proto still match them, using the Next Header of their Fragment
+ * header.
  *
  * Each chain drops the packets that its rule matches: rule 0 counts them. The
  * policy accepts the other packets, and the parser drops the truncated first
@@ -82,7 +84,25 @@ void ipv6_frag_nexthdr_tcp(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
-            {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
+            {pkt_next_frag(), BF_VERDICT_DROP, {{0, 1}}},
+        });
+}
+
+void ipv6_frag_l4_proto(void ** /* state */)
+{
+    bft::assert_prog_run(
+        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
+        bf::Chain("ipv6_frag_l4_proto", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_DROP,
+                        {
+                            bf::Matcher(BF_MATCHER_META_L4_PROTO, BF_MATCHER_EQ,
+                                        bft_u16_payload(bft::TCP::ip_proto)),
+                        },
+                        bf_counter()),
+        {
+            {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
+            {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_next_frag(), BF_VERDICT_DROP, {{0, 1}}},
         });
 }
 
@@ -93,6 +113,7 @@ int main()
     const CMUnitTest tests[] = {
         cmocka_unit_test(ipv6_frag_tcp_dport),
         cmocka_unit_test(ipv6_frag_nexthdr_tcp),
+        cmocka_unit_test(ipv6_frag_l4_proto),
     };
 
     return cmocka_run_group_tests(tests, bft_e2e_setup, bft_e2e_teardown);

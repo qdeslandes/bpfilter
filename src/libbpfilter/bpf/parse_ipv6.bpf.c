@@ -53,6 +53,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             break;
         default:
             ctx->ipv6_eh = eh;
+            ctx->l4_proto = next_hdr_type;
             return next_hdr_type;
         }
 
@@ -72,6 +73,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
                 return -1;
             if (*off & bpf_htons(BF_IPV6_FRAG_OFFSET_MASK)) {
                 ctx->ipv6_eh = eh;
+                ctx->l4_proto = ext->nexthdr;
                 return IPPROTO_NONE;
             }
 
@@ -85,5 +87,6 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
     }
 
     ctx->ipv6_eh = eh;
+    ctx->l4_proto = next_hdr_type;
     return next_hdr_type;
 }

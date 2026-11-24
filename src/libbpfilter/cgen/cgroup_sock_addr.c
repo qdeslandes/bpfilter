@@ -377,8 +377,11 @@ _bf_cgroup_sock_addr_gen_inline_matcher(struct bf_codegen *program,
     assert(matcher);
 
     switch (bf_matcher_get_type(matcher)) {
-    case BF_MATCHER_META_L3_PROTO:
     case BF_MATCHER_META_L4_PROTO:
+        // The prologue loaded the socket's protocol into r8
+        return bf_cmp_value(program, matcher, bf_matcher_payload(matcher), 1,
+                            BPF_REG_8);
+    case BF_MATCHER_META_L3_PROTO:
     case BF_MATCHER_META_PROBABILITY:
         return bf_matcher_generate_meta(program, matcher);
     case BF_MATCHER_META_PID:
