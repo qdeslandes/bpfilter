@@ -29,20 +29,20 @@
 #define BF_IPV6_EH_DSTOPTS(x) ((x) << 4)
 #define BF_IPV6_EH_MH(x) ((x) << 5)
 
-__u8 bf_parse_ipv6(struct bf_runtime *ctx)
+int bf_parse_ipv6(struct bf_runtime *ctx)
 {
     struct ipv6hdr *ip6hdr = ctx->l3_hdr;
     __u8 next_hdr_type = ip6hdr->nexthdr;
+    __u8 hdrlen;
+    __u8 offset;
+    __u8 shift;
+
     ctx->ipv6_eh = 0;
     ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
     for (int i = 0; i < BF_IPV6_EXT_MAX_CHAIN; ++i) {
         struct ipv6_opt_hdr _ext;
-        struct ipv6_opt_hdr *ext =
-            bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
-
-        if (!ext)
-            break;
+        struct ipv6_opt_hdr *ext;
 
         switch (next_hdr_type) {
         case IPPROTO_HOPOPTS:
@@ -56,9 +56,12 @@ __u8 bf_parse_ipv6(struct bf_runtime *ctx)
             return next_hdr_type;
         }
 
-        __u8 hdrlen = ext->hdrlen;
-        __u8 offset;
-        __u8 shift;
+        ext =
+            bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
+        if (!ext)
+            return -1;
+
+        hdrlen = ext->hdrlen;
         ctx->ipv6_eh |=
             (BF_IPV6_EH_HOPOPTS(next_hdr_type == IPPROTO_HOPOPTS) |
              BF_IPV6_EH_ROUTING(next_hdr_type == IPPROTO_ROUTING) |

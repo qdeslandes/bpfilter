@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
+#include "Chain.hpp"
+#include "Matcher.hpp"
+#include "Rule.hpp"
+#include "test.hpp"
+
+extern "C" {
+#include <bpfilter/bpfilter.h>
+}
+
+namespace
+{
+
+/* Verify that the parser ignores the Payload Length: rules match the headers
+ * written in the packet. The kernel drops the packets whose Payload Length is
+ * too short for the headers, after XDP and TC ingress, and before the other
+ * hooks. The parser drops a packet that ends inside the fixed IPv6 header
+ * or before the length field of an extension header.
+ *
+ * Each chain accepts the packets that its rule matches: rule 0 counts them.
+ * The parser drops the other packets: the parser drop counter counts them. */
+
+constexpr uint16_t dport = 80;
+
+// The headers fit in the IPv6 payload
+bft::Packet pkt_valid()
+{
+    return bft::Ethernet {} / bft::IPv6 {} / bft::IPv6HopByHop {} /
+           bft::TCP {.dport = dport};
+}
+
+// The payload ends inside the Hop-by-Hop header
+bft::Packet pkt_end_in_hop()
+{
+    return bft::Ethernet {} / bft::IPv6 {.payload_len = 4} /
+           bft::IPv6HopByHop {} / bft::TCP {.dport = dport};
+}
+
+// The payload ends right after the Hop-by-Hop header, before the TCP header
+bft::Packet pkt_end_after_hop()
+{
+    return bft::Ethernet {} / bft::IPv6 {.payload_len = 8} /
+           bft::IPv6HopByHop {} / bft::TCP {.dport = dport};
+}
+
+// The packet ends before the length field of the Hop-by-Hop header
+bft::Packet pkt_truncated()
+{
+    auto pkt = pkt_valid();
+    pkt.len = bft::Ethernet::size() + bft::IPv6::size() + 1;
+    return pkt;
+}
+
+// The Payload Length is 0, so the packet bounds the headers
+bft::Packet pkt_zero_len()
+{
+    return bft::Ethernet {} / bft::IPv6 {.payload_len = 0} /
+           bft::IPv6HopByHop {} / bft::TCP {.dport = dport};
+}
+
+// Without an ip6.nexthdr matcher, the chain uses parse_ipv6_eh
+void ipv6_tcp_dport(void ** /* state */)
+{
+    bft::assert_prog_run(
+        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
+        bf::Chain("ipv6_tcp_dport", BF_HOOK_XDP, BF_VERDICT_DROP)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {
+                            bf::Matcher(BF_MATCHER_TCP_DPORT, BF_MATCHER_EQ,
+                                        bft_port_be(dport)),
+                        },
+                        bf_counter()),
+        {
+            {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+        });
+}
+
+// With an ip6.nexthdr matcher, the chain uses parse_ipv6_nh
+void ipv6_nexthdr_tcp(void ** /* state */)
+{
+    bft::assert_prog_run(
+        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
+        bf::Chain("ipv6_nexthdr_tcp", BF_HOOK_XDP, BF_VERDICT_DROP)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {
+                            bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                        {bft::TCP::ip_proto}),
+                        },
+                        bf_counter()),
+        {
+            {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+        });
+}
+
+// With an ip6.nexthdr matcher, the chain uses parse_ipv6_nh
+void ipv6_nexthdr_hop(void ** /* state */)
+{
+    bft::assert_prog_run(
+        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
+        bf::Chain("ipv6_nexthdr_hop", BF_HOOK_XDP, BF_VERDICT_DROP)
+            << bf::Rule(BF_VERDICT_ACCEPT,
+                        {
+                            bf::Matcher(BF_MATCHER_IP6_NEXTHDR, BF_MATCHER_EQ,
+                                        {bft::IPv6HopByHop::ip_proto}),
+                        },
+                        bf_counter()),
+        {
+            {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+        });
+}
+
+/* BPF_PROG_TEST_RUN requires a full IPv6 header for TC, so use XDP. */
+void ipv6_truncated(void ** /* state */)
+{
+    auto pkt = pkt_valid();
+    pkt.len = bft::Ethernet::size() + bft::IPv6::size() - 1;
+
+    bft::assert_prog_run(
+        {BF_HOOK_XDP},
+        bf::Chain("ipv6_truncated", BF_HOOK_XDP, BF_VERDICT_ACCEPT),
+        {
+            {pkt, BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+        });
+}
+
+} // namespace
+
+int main()
+{
+    const CMUnitTest tests[] = {
+        cmocka_unit_test(ipv6_tcp_dport),
+        cmocka_unit_test(ipv6_nexthdr_tcp),
+        cmocka_unit_test(ipv6_nexthdr_hop),
+        cmocka_unit_test(ipv6_truncated),
+    };
+
+    return cmocka_run_group_tests(tests, bft_e2e_setup, bft_e2e_teardown);
+}

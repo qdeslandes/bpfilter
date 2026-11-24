@@ -44,8 +44,8 @@ int bf_stub_make_ctx_skb_dynptr(struct bf_codegen *program, int skb_reg);
  *
  * The Ethernet header is processed the following way:
  * - Create a BPF dynamic pointer slice for the header.
- * - If the slice creation fails, the error counter is updated and the
- *   program accepts the packet
+ * - If the packet is too short for the header, the parser drop counter is
+ *   updated and the program drops the packet.
  * - The header address returned by @c bpf_dynptr_slice is stored in
  *   `bf_runtime.l2_hdr`
  * - Untagged IPv4 and IPv6 bypass the link-layer encapsulation parser.

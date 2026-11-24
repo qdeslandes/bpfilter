@@ -38,6 +38,43 @@
               IPPROTO_AH, IPPROTO_DSTOPTS))
 
 /**
+ * @brief Generate code to drop the packet unless a condition is true.
+ *
+ * Emit `skip`, then the code to count the packet in the parser drop counter
+ * and return the `DROP` verdict. `skip` jumps over this code: its offset is
+ * set by this function.
+ *
+ * @param program Program to generate the code for. Can't be NULL.
+ * @param skip Conditional jump taken to keep processing the packet.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+static int _bf_stub_parser_drop_unless(struct bf_codegen *program,
+                                       struct bpf_insn skip)
+{
+    _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_get(program, skip);
+    int ret_code;
+    int r;
+
+    assert(program);
+
+    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
+    EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
+    EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
+    EMIT(program,
+         BPF_MOV32_IMM(BPF_REG_3, bf_codegen_parser_drop_counter_idx(program)));
+    EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
+
+    r = program->runtime.ops->get_verdict(BF_VERDICT_DROP, &ret_code);
+    if (r)
+        return r;
+
+    EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
+    EMIT(program, BPF_EXIT_INSN());
+
+    return 0;
+}
+
+/**
  * Generate stub to create a dynptr.
  *
  * @param program Program to generate the stub for. Must not be NULL.
@@ -108,7 +145,6 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 {
     struct bf_jmpctx ipv4;
     struct bf_jmpctx ipv6;
-    int ret_code;
     int r;
 
     assert(program);
@@ -126,29 +162,11 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    // If the function call failed, quit the program
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
-
-        // Update the error counter
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L2 dynamic pointer slice");
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_ACCEPT, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    // If the packet is too short for the Ethernet header, drop it
+    r = _bf_stub_parser_drop_unless(program,
+                                    BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+    if (r)
+        return r;
 
     // Store the L2 header address into the runtime context
     EMIT(program,
@@ -173,25 +191,11 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
     EMIT(program, BPF_MOV64_REG(BPF_REG_2, BPF_REG_7));
     EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_L2);
 
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0));
-
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3,
-                           bf_codegen_parser_drop_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_DROP, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    // The parser ELF stub returns -1 on error
+    r = _bf_stub_parser_drop_unless(program,
+                                    BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0));
+    if (r)
+        return r;
 
     EMIT(program, BPF_MOV32_REG(BPF_REG_7, BPF_REG_0));
     bf_jmpctx_cleanup(&ipv4);
@@ -203,7 +207,6 @@ int bf_stub_parse_l2_ethhdr(struct bf_codegen *program)
 int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 {
     _clean_bf_jmpctx_ struct bf_jmpctx _ = bf_jmpctx_default();
-    int ret_code;
     int r;
 
     assert(program);
@@ -240,28 +243,11 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l2)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
 
-    // If the function call failed, quit the program
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx _ =
-            bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
-
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
-        EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(arg)));
-        EMIT_LOAD_COUNTERS_FD_FIXUP(program, BPF_REG_2);
-        EMIT(program,
-             BPF_MOV32_IMM(BPF_REG_3, bf_codegen_error_counter_idx(program)));
-        EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_UPDATE_COUNTERS);
-
-        if (bf_ctx_is_verbose(BF_VERBOSE_BPF))
-            EMIT_PRINT(program, "failed to create L3 dynamic pointer slice");
-
-        r = program->runtime.ops->get_verdict(BF_VERDICT_ACCEPT, &ret_code);
-        if (r)
-            return r;
-
-        EMIT(program, BPF_MOV64_IMM(BPF_REG_0, ret_code));
-        EMIT(program, BPF_EXIT_INSN());
-    }
+    // If the packet is too short for the L3 header, drop it
+    r = _bf_stub_parser_drop_unless(program,
+                                    BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+    if (r)
+        return r;
 
     // Store the L3 header address into the runtime context
     EMIT(program,
@@ -277,6 +263,15 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_0, 0));
         EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1, 0x0f));
+
+        /* With an IHL smaller than the fixed IPv4 header, the L4 header would
+         * be read from inside the IPv4 header. */
+        r = _bf_stub_parser_drop_unless(
+            program,
+            BPF_JMP_IMM(BPF_JGE, BPF_REG_1, sizeof(struct iphdr) / 4, 0));
+        if (r)
+            return r;
+
         EMIT(program, BPF_ALU64_IMM(BPF_LSH, BPF_REG_1, 2));
         EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
                                   BF_PROG_CTX_OFF(l3_offset)));
@@ -335,7 +330,14 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
             EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_NH);
         else
             EMIT_FIXUP_ELFSTUB(program, BF_ELFSTUB_PARSE_IPV6_EH);
-        EMIT(program, BPF_MOV64_REG(BPF_REG_8, BPF_REG_0));
+
+        // The parser ELF stub returns -1 on error
+        r = _bf_stub_parser_drop_unless(
+            program, BPF_JMP32_IMM(BPF_JNE, BPF_REG_0, -1, 0));
+        if (r)
+            return r;
+
+        EMIT(program, BPF_MOV32_REG(BPF_REG_8, BPF_REG_0));
 
         ehjmp = bf_jmpctx_get(program, BPF_JMP_A(0));
 
