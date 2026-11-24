@@ -29,6 +29,7 @@ The ``error`` counter records processing errors.
 Packet hooks display a ``parser-drop`` counter for packets dropped before rule evaluation because they fail parser requirements.
 On XDP and TC, bpfilter parses up to 16 in-frame 802.1Q or 802.1ad tags.
 It drops and counts frames with a truncated VLAN tag or more than 16 tags.
+See :doc:`../explanation/malformed-packets` for the other packets it drops, and for the malformed packets it lets through.
 
 If you want to print all your chains at once, use ``sudo bfcli ruleset get``. Both commands accept ``--no-set-content``, which helps when large sets make the output unreadable.
 
