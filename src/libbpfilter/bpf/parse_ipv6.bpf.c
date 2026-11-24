@@ -62,6 +62,17 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (!ext)
             return -1;
 
+        /* The Mobility Header is the last header: its Payload Proto must be
+         * IPPROTO_NONE (RFC 6275, section 6.1.1), Linux drops the packet
+         * otherwise. */
+        if (next_hdr_type == IPPROTO_MH) {
+            if (ext->nexthdr != IPPROTO_NONE)
+                return -1;
+            ctx->ipv6_eh = eh;
+            ctx->l4_proto = IPPROTO_NONE;
+            return IPPROTO_NONE;
+        }
+
         if (next_hdr_type == IPPROTO_AH) {
             ctx->l4_offset += (ext->hdrlen + 2) * 4;
         } else if (next_hdr_type == IPPROTO_FRAGMENT) {

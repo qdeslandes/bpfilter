@@ -149,6 +149,17 @@ struct IPv6HopByHop
 };
 
 /**
+ * @brief IPv6 Mobility Header with a Binding Refresh Request message, 8 bytes.
+ */
+struct IPv6Mobility
+{
+    static constexpr uint8_t ip_proto = 135; // IPPROTO_MH
+
+    [[nodiscard]] static size_t size();
+    [[nodiscard]] size_t write(uint8_t *buf, uint8_t proto) const;
+};
+
+/**
  * @brief IPv6 Fragment header. By default, describes a single fragment.
  */
 struct IPv6Fragment
@@ -252,8 +263,9 @@ struct ICMPv6
 namespace detail
 {
 
-using Header = std::variant<Ethernet, VLAN, IPv4, IPv6, IPv6HopByHop,
-                            IPv6Fragment, TCP, UDP, ICMPv4, ICMPv6>;
+using Header =
+    std::variant<Ethernet, VLAN, IPv4, IPv6, IPv6HopByHop, IPv6Mobility,
+                 IPv6Fragment, TCP, UDP, ICMPv4, ICMPv6>;
 
 } // namespace detail
 

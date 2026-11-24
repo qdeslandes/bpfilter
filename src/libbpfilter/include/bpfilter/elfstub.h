@@ -93,7 +93,8 @@ enum bf_elfstub_id
      *
      * **Return** The protocol after the extension headers on success,
      *            `IPPROTO_NONE` if no L4 header is present (e.g. non-first
-     *            fragments), or -1 if the packet is malformed.
+     *            fragments or after a Mobility Header), or -1 if the packet
+     *            is malformed.
      */
     BF_ELFSTUB_PARSE_IPV6,
 
