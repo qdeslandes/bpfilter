@@ -365,6 +365,17 @@ static int _bf_matcher_pkt_generate_set(struct bf_codegen *program,
                             bf_matcher_type_to_str(type));
         }
 
+        /* The IPv6 header's Next Header can be an extension header: use the
+         * L4 protocol announced by the packet, as ip6.nexthdr eq does. */
+        if (type == BF_MATCHER_IP6_NEXTHDR) {
+            EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_1, BPF_REG_10,
+                                      BF_PROG_CTX_OFF(l4_proto)));
+            EMIT(program, BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_1,
+                                      BF_PROG_SCR_OFF(offset)));
+            offset += meta->hdr_payload_size;
+            continue;
+        }
+
         r = _bf_matcher_pkt_prepare_header(program, type, meta);
         if (r)
             return bf_err_r(r, "failed to load protocol header into BPF_REG_6");

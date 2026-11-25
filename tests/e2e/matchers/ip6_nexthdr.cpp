@@ -139,6 +139,14 @@ static void ip6_nexthdr_in(void **state)
             bft::UDP {.sport = 12345, .dport = 53},
         test->verdictDrop());
 
+    // TCP after a Hop-by-Hop Options header -> nexthdr=6 in set -> DROP
+    bft_assert_prog_run(
+        "test_ip6_nexthdr", test->hook(),
+        bft::Ethernet() /
+            bft::IPv6 {.saddr = "2001:db8::1", .daddr = "2001:db8::2"} /
+            bft::IPv6HopByHop {} / bft::TCP {.sport = 12345, .dport = 80},
+        test->verdictDrop());
+
     // ICMPv6 -> nexthdr=58 not in set -> ACCEPT
     bft_assert_prog_run(
         "test_ip6_nexthdr", test->hook(),
@@ -147,7 +155,7 @@ static void ip6_nexthdr_in(void **state)
             bft::ICMPv6 {.type = 128, .code = 0},
         test->verdictAccept());
 
-    bft_assert_counter_eq("test_ip6_nexthdr", 0, 2, -1);
+    bft_assert_counter_eq("test_ip6_nexthdr", 0, 3, -1);
 }
 
 int main()

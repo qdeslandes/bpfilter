@@ -7,6 +7,7 @@
 
 #include <endian.h>
 #include <errno.h>
+#include <netinet/in.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -283,6 +284,38 @@ static int _bf_set_expand_range(struct bf_set *set, const char *token,
     return 0;
 }
 
+static int _bf_set_insert_elem(struct bf_set *set, void **elem)
+{
+    const uint8_t *component = *elem;
+    int r;
+
+    for (size_t i = 0; i < set->n_comps; ++i) {
+        const enum bf_matcher_type type = set->key[i];
+
+        if (type == BF_MATCHER_IP6_NEXTHDR) {
+            switch (*component) {
+            case IPPROTO_HOPOPTS:
+            case IPPROTO_ROUTING:
+            case IPPROTO_FRAGMENT:
+            case IPPROTO_AH:
+            case IPPROTO_DSTOPTS:
+            case IPPROTO_MH:
+                return bf_err_r(
+                    -EINVAL,
+                    "ip6.nexthdr set elements cannot be extension headers (protocol %u). Use ip6.nexthdr eq to match extension headers.",
+                    (unsigned int)*component);
+            default:
+                break;
+            }
+        }
+
+        component += bf_matcher_get_ops(type, BF_MATCHER_IN)->ref_payload_size;
+    }
+
+    r = bf_hashset_add(&set->elems, elem);
+    return r == -EEXIST ? 0 : r;
+}
+
 int bf_set_add_elem_raw(struct bf_set *set, const char *raw_elem)
 {
     _cleanup_free_ void *elem = NULL;
@@ -362,9 +395,7 @@ int bf_set_add_elem_raw(struct bf_set *set, const char *raw_elem)
                         raw_elem);
     }
 
-    r = bf_hashset_add(&set->elems, &elem);
-    if (r == -EEXIST)
-        return 0;
+    r = _bf_set_insert_elem(set, &elem);
     if (r)
         return bf_err_r(r, "failed to insert element into set");
 
@@ -604,7 +635,6 @@ void bf_set_dump(const struct bf_set *set, prefix_t *prefix)
 int bf_set_add_elem(struct bf_set *set, const void *elem)
 {
     _cleanup_free_ void *_elem = NULL;
-    int r;
 
     assert(set);
     assert(elem);
@@ -615,13 +645,7 @@ int bf_set_add_elem(struct bf_set *set, const void *elem)
 
     memcpy(_elem, elem, set->elem_size);
 
-    r = bf_hashset_add(&set->elems, &_elem);
-    if (r == -EEXIST)
-        return 0;
-    if (r)
-        return r;
-
-    return 0;
+    return _bf_set_insert_elem(set, &_elem);
 }
 
 bool bf_set_is_empty(const struct bf_set *set)

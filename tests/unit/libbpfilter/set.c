@@ -3,6 +3,7 @@
  * Copyright (c) 2023 Meta Platforms, Inc. and affiliates.
  */
 
+#include <netinet/in.h>
 #include <stdlib.h>
 
 #include <bpfilter/set.h>
@@ -231,6 +232,24 @@ static void add_duplicate(void **state)
     assert_ok(bf_set_new(&set, "test", key, ARRAY_SIZE(key)));
     assert_ok(bf_set_add_elem(set, &elem));
     assert_ok(bf_set_add_elem(set, &elem));
+    assert_int_equal(bf_hashset_size(&set->elems), 1);
+}
+
+static void add_nexthdr_elem(void **state)
+{
+    _free_bf_set_ struct bf_set *set = NULL;
+    enum bf_matcher_type key[] = {BF_MATCHER_IP4_SADDR, BF_MATCHER_IP6_NEXTHDR};
+    uint8_t elem[] = {192, 0, 2, 1, IPPROTO_HOPOPTS};
+
+    (void)state;
+
+    assert_ok(bf_set_new(&set, "test", key, ARRAY_SIZE(key)));
+    assert_int_equal(bf_set_add_elem(set, elem), -EINVAL);
+    assert_int_equal(bf_set_add_elem_raw(set, "192.0.2.1, 0"), -EINVAL);
+    assert_true(bf_set_is_empty(set));
+
+    elem[4] = IPPROTO_TCP;
+    assert_ok(bf_set_add_elem(set, elem));
     assert_int_equal(bf_hashset_size(&set->elems), 1);
 }
 
@@ -845,6 +864,7 @@ int main(void)
         cmocka_unit_test(add_elem),
         cmocka_unit_test(add_multiple_elems),
         cmocka_unit_test(add_duplicate),
+        cmocka_unit_test(add_nexthdr_elem),
         cmocka_unit_test(reserve),
         cmocka_unit_test(pack_and_unpack_named),
         cmocka_unit_test(pack_and_unpack_anon),
