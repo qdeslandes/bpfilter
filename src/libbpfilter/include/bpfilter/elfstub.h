@@ -80,7 +80,9 @@ struct bpf_insn;
 enum bf_elfstub_id
 {
     /**
-     * Parse IPv6 extension headers.
+     * @brief Parse IPv6 extension headers and locate the transport header.
+     *
+     * Record the extension headers and transport offset in the runtime context.
      *
      * `int bf_parse_ipv6(struct bf_runtime *ctx)`
      *
@@ -90,20 +92,7 @@ enum bf_elfstub_id
      * **Return** The protocol after the extension headers on success, or -1 if
      *            the packet is malformed.
      */
-    BF_ELFSTUB_PARSE_IPV6_EH,
-
-    /**
-     * Parse IPv6 extension headers filling runtime context for ip6.nexthdr rule.
-     *
-     * `int bf_parse_ipv6(struct bf_runtime *ctx)`
-     *
-     * **Parameters**
-     * - `ctx`: address of the `bf_runtime` context of the program.
-     *
-     * **Return** The protocol after the extension headers on success, or -1 if
-     *            the packet is malformed.
-     */
-    BF_ELFSTUB_PARSE_IPV6_NH,
+    BF_ELFSTUB_PARSE_IPV6,
 
     /**
      * Update the counters for a given rule.

@@ -9,6 +9,14 @@
 
 #include <bpfilter/runtime.h>
 
+/* Bits in the IPv6 extension header mask. */
+#define BF_IPV6_EH_HOPOPTS_MASK (1U << 0U)
+#define BF_IPV6_EH_ROUTING_MASK (1U << 1U)
+#define BF_IPV6_EH_FRAGMENT_MASK (1U << 2U)
+#define BF_IPV6_EH_AH_MASK (1U << 3U)
+#define BF_IPV6_EH_DSTOPTS_MASK (1U << 4U)
+#define BF_IPV6_EH_MH_MASK (1U << 5U)
+
 /**
  * @file runtime.h
  *

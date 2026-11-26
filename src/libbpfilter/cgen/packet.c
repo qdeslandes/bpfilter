@@ -45,13 +45,6 @@
  *    specified register against the matcher's reference payload.
  */
 
-#define BF_IPV6_EH_HOPOPTS(x) ((unsigned int)(x) << 0U)
-#define BF_IPV6_EH_ROUTING(x) ((unsigned int)(x) << 1U)
-#define BF_IPV6_EH_FRAGMENT(x) ((unsigned int)(x) << 2U)
-#define BF_IPV6_EH_AH(x) ((unsigned int)(x) << 3U)
-#define BF_IPV6_EH_DSTOPTS(x) ((unsigned int)(x) << 4U)
-#define BF_IPV6_EH_MH(x) ((unsigned int)(x) << 5U)
-
 /**
  * @brief Load a packet field from the header into the specified register.
  *
@@ -241,35 +234,39 @@ _bf_matcher_pkt_generate_ip6_nexthdr(struct bf_codegen *program,
 
     switch (ehdr) {
     case IPPROTO_HOPOPTS:
+        eh_mask = BF_IPV6_EH_HOPOPTS_MASK;
+        break;
     case IPPROTO_ROUTING:
+        eh_mask = BF_IPV6_EH_ROUTING_MASK;
+        break;
     case IPPROTO_DSTOPTS:
+        eh_mask = BF_IPV6_EH_DSTOPTS_MASK;
+        break;
     case IPPROTO_FRAGMENT:
+        eh_mask = BF_IPV6_EH_FRAGMENT_MASK;
+        break;
     case IPPROTO_AH:
+        eh_mask = BF_IPV6_EH_AH_MASK;
+        break;
     case IPPROTO_MH:
-        eh_mask = (BF_IPV6_EH_HOPOPTS(ehdr == IPPROTO_HOPOPTS) |
-                   BF_IPV6_EH_ROUTING(ehdr == IPPROTO_ROUTING) |
-                   BF_IPV6_EH_FRAGMENT(ehdr == IPPROTO_FRAGMENT) |
-                   BF_IPV6_EH_AH(ehdr == IPPROTO_AH) |
-                   BF_IPV6_EH_DSTOPTS(ehdr == IPPROTO_DSTOPTS) |
-                   BF_IPV6_EH_MH(ehdr == IPPROTO_MH));
-        EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(ipv6_eh)));
-        EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1, eh_mask));
-
-        /* Extension header check: after AND with eh_mask, a non-zero
-         * result means the header is present. For EQ (jmp_op=JNE),
-         * we want to skip if zero (not present), so we use the
-         * *opposite* opcode here. */
-        EMIT_FIXUP_JMP_NEXT_RULE(
-            program, BPF_JMP_IMM(jmp_op == BPF_JNE ? BPF_JEQ : BPF_JNE,
-                                 BPF_REG_1, 0, 0));
+        eh_mask = BF_IPV6_EH_MH_MASK;
         break;
     default:
         /* check l4 protocols using `BPF_REG_8` */
         EMIT_FIXUP_JMP_NEXT_RULE(program,
                                  BPF_JMP_IMM(jmp_op, BPF_REG_8, ehdr, 0));
-        break;
+        return 0;
     }
+
+    EMIT(program,
+         BPF_LDX_MEM(BPF_DW, BPF_REG_1, BPF_REG_10, BF_PROG_CTX_OFF(ipv6_eh)));
+    EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1, eh_mask));
+
+    /* A non-zero result means the extension header is present. For EQ
+     * (jmp_op=JNE), skip when the result is zero. */
+    EMIT_FIXUP_JMP_NEXT_RULE(
+        program,
+        BPF_JMP_IMM(jmp_op == BPF_JNE ? BPF_JEQ : BPF_JNE, BPF_REG_1, 0, 0));
 
     return 0;
 }

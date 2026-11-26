@@ -59,7 +59,6 @@ bft::Packet pkt_zero_len()
            bft::IPv6HopByHop {} / bft::TCP {.dport = dport};
 }
 
-// Without an ip6.nexthdr matcher, the chain uses parse_ipv6_eh
 void ipv6_tcp_dport(void ** /* state */)
 {
     bft::assert_prog_run(
@@ -80,7 +79,6 @@ void ipv6_tcp_dport(void ** /* state */)
         });
 }
 
-// With an ip6.nexthdr matcher, the chain uses parse_ipv6_nh
 void ipv6_nexthdr_tcp(void ** /* state */)
 {
     bft::assert_prog_run(
@@ -101,7 +99,6 @@ void ipv6_nexthdr_tcp(void ** /* state */)
         });
 }
 
-// With an ip6.nexthdr matcher, the chain uses parse_ipv6_nh
 void ipv6_nexthdr_hop(void ** /* state */)
 {
     bft::assert_prog_run(
