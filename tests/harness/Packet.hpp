@@ -149,6 +149,20 @@ struct IPv6HopByHop
 };
 
 /**
+ * @brief IPv6 Destination Options header, padded to its length.
+ */
+struct IPv6DstOpts
+{
+    /// Hdr Ext Len: length of the header in 8-byte units, minus 1.
+    uint8_t hdr_ext_len = 0;
+
+    static constexpr uint8_t ip_proto = 60; // IPPROTO_DSTOPTS
+
+    [[nodiscard]] size_t size() const;
+    [[nodiscard]] size_t write(uint8_t *buf, uint8_t proto) const;
+};
+
+/**
  * @brief IPv6 Mobility Header with a Binding Refresh Request message, 8 bytes.
  */
 struct IPv6Mobility
@@ -264,8 +278,8 @@ namespace detail
 {
 
 using Header =
-    std::variant<Ethernet, VLAN, IPv4, IPv6, IPv6HopByHop, IPv6Mobility,
-                 IPv6Fragment, TCP, UDP, ICMPv4, ICMPv6>;
+    std::variant<Ethernet, VLAN, IPv4, IPv6, IPv6HopByHop, IPv6DstOpts,
+                 IPv6Mobility, IPv6Fragment, TCP, UDP, ICMPv4, ICMPv6>;
 
 } // namespace detail
 

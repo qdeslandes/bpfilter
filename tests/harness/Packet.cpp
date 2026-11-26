@@ -163,6 +163,22 @@ size_t IPv6HopByHop::write(uint8_t *buf, uint8_t proto) const
     return hdr.size();
 }
 
+size_t IPv6DstOpts::size() const
+{
+    return (hdr_ext_len + 1U) * kIPv6ExtHdrLen;
+}
+
+size_t IPv6DstOpts::write(uint8_t *buf, uint8_t proto) const
+{
+    // A PadN option fills the header: its length excludes its 2-byte header
+    const std::array<uint8_t, 4> hdr = {proto, hdr_ext_len, IPV6_TLV_PADN,
+                                        static_cast<uint8_t>(size() - 4)};
+
+    std::memset(buf, 0, size());
+    std::memcpy(buf, hdr.data(), hdr.size());
+    return size();
+}
+
 size_t IPv6Mobility::size()
 {
     return kIPv6ExtHdrLen;
