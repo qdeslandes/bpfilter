@@ -15,8 +15,10 @@ namespace
 /* Verify that the parser ignores the Payload Length: rules match the headers
  * written in the packet. The kernel drops the packets whose Payload Length is
  * too short for the headers, after XDP and TC ingress, and before the other
- * hooks. The parser drops a packet that ends inside the fixed IPv6 header
- * or before the length field of an extension header.
+ * hooks. The parser drops a packet that ends inside the fixed IPv6 header or
+ * before the length field of an extension header. It also drops packets with
+ * a misplaced Hop-by-Hop header or more than 12 extension headers, as Linux
+ * does since v7.1.
  *
  * Each chain accepts the packets that its rule matches: rule 0 counts them.
  * The parser drops the other packets: the parser drop counter counts them. */
@@ -59,6 +61,24 @@ bft::Packet pkt_zero_len()
            bft::IPv6HopByHop {} / bft::TCP {.dport = dport};
 }
 
+// Repeated Hop-by-Hop headers within the extension header count limit
+bft::Packet pkt_duplicate_hop()
+{
+    auto pkt = bft::Ethernet {} / bft::IPv6 {};
+    for (int i = 0; i < 12; ++i)
+        pkt = pkt / bft::IPv6HopByHop {};
+    return pkt / bft::TCP {.dport = dport};
+}
+
+// Exercise the count limit with Hop-by-Hop only in the first position.
+bft::Packet pkt_eh_chain(int count)
+{
+    auto pkt = bft::Ethernet {} / bft::IPv6 {} / bft::IPv6HopByHop {};
+    for (int i = 1; i < count; ++i)
+        pkt = pkt / bft::IPv6DstOpts {};
+    return pkt / bft::TCP {.dport = dport};
+}
+
 void ipv6_tcp_dport(void ** /* state */)
 {
     bft::assert_prog_run(
@@ -76,6 +96,13 @@ void ipv6_tcp_dport(void ** /* state */)
             {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {bft::Ethernet {} / bft::IPv6 {} / bft::IPv6DstOpts {} /
+                 bft::IPv6HopByHop {},
+             BF_VERDICT_DROP,
+             {{bft::ParserDrop, 1}}},
+            {pkt_duplicate_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_eh_chain(12), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_eh_chain(13), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }
 
@@ -96,6 +123,8 @@ void ipv6_nexthdr_tcp(void ** /* state */)
             {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_eh_chain(12), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_eh_chain(13), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }
 
@@ -116,6 +145,8 @@ void ipv6_nexthdr_hop(void ** /* state */)
             {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_eh_chain(12), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_eh_chain(13), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }
 

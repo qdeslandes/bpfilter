@@ -13,7 +13,11 @@
 
 #include "cgen/runtime.h"
 
-#define BF_IPV6_EXT_MAX_CHAIN 6
+/* Linux drops packets with more than 12 extension headers since v7.1
+ * (IP6_MAX_EXT_HDRS_CNT), older kernels have no limit. Past this limit, the
+ * parser can't find the L4 header, so rules on L4 fields would not apply: drop
+ * these packets. */
+#define BF_IPV6_EXT_MAX_CHAIN 12
 
 // Fragment Offset field of the Fragment header, before the M flag
 #define BF_IPV6_FRAG_OFFSET_MASK 0xfff8
@@ -26,7 +30,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 
     ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
-    for (int i = 0; i < BF_IPV6_EXT_MAX_CHAIN; ++i) {
+    for (int i = 0;; ++i) {
         struct ipv6_opt_hdr _ext;
         struct ipv6_opt_hdr *ext;
         __be16 _off;
@@ -57,9 +61,17 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             return next_hdr_type;
         }
 
+        // The chain is longer than the limit
+        if (i == BF_IPV6_EXT_MAX_CHAIN)
+            return -1;
+
         ext =
             bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
         if (!ext)
+            return -1;
+
+        // Hop-by-Hop can only be announced by the IPv6 header.
+        if (ext->nexthdr == IPPROTO_HOPOPTS)
             return -1;
 
         /* The Mobility Header is the last header: its Payload Proto must be
@@ -96,8 +108,4 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 
         next_hdr_type = ext->nexthdr;
     }
-
-    ctx->ipv6_eh = eh;
-    ctx->l4_proto = next_hdr_type;
-    return next_hdr_type;
 }
