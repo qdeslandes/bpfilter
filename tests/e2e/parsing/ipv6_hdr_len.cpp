@@ -12,24 +12,19 @@ extern "C" {
 namespace
 {
 
-/* Verify that the parser ignores the Payload Length: rules match the headers
- * written in the packet. The kernel drops the packets whose Payload Length is
- * too short for the headers, after XDP and TC ingress, and before the other
- * hooks. The parser drops a packet that ends inside the fixed IPv6 header or
- * before the length field of an extension header. It also drops packets with
- * a misplaced Hop-by-Hop header or more than 12 extension headers, as Linux
- * does since v7.1.
- *
- * Each chain accepts the packets that its rule matches: rule 0 counts them.
- * The parser drops the other packets: the parser drop counter counts them. */
+/* The parser bounds extension and transport headers by both the packet and
+ * the IPv6 Payload Length. For a possible jumbogram, the packet bounds reads.
+ * Parser drops must occur before rule evaluation. */
 
 constexpr uint16_t dport = 80;
 
 // The headers fit in the IPv6 payload
-bft::Packet pkt_valid()
+bft::Packet pkt_valid(size_t padding = 0)
 {
-    return bft::Ethernet {} / bft::IPv6 {} / bft::IPv6HopByHop {} /
-           bft::TCP {.dport = dport};
+    auto pkt = bft::Ethernet {} / bft::IPv6 {} / bft::IPv6HopByHop {} /
+               bft::TCP {.dport = dport};
+    pkt.len += padding;
+    return pkt;
 }
 
 // The payload ends inside the Hop-by-Hop header
@@ -54,7 +49,7 @@ bft::Packet pkt_truncated()
     return pkt;
 }
 
-// The Payload Length is 0, so the packet bounds the headers
+// An initial Hop-by-Hop header with zero Payload Length uses packet bounds.
 bft::Packet pkt_zero_len()
 {
     return bft::Ethernet {} / bft::IPv6 {.payload_len = 0} /
@@ -92,10 +87,23 @@ void ipv6_tcp_dport(void ** /* state */)
                         bf_counter()),
         {
             {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_valid(8), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {bft::Ethernet {} / bft::IPv6 {.payload_len = 0},
+             BF_VERDICT_DROP,
+             {{bft::Policy, 1}}},
+            {bft::Ethernet {} / bft::IPv6 {.payload_len = 19} /
+                 bft::TCP {.dport = dport},
+             BF_VERDICT_DROP,
+             {{bft::ParserDrop, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {bft::Ethernet {} / bft::IPv6 {.payload_len = 0} /
+                 bft::IPv6HopByHop {} / bft::IPv6Fragment {} /
+                 bft::TCP {.dport = dport},
+             BF_VERDICT_DROP,
+             {{bft::ParserDrop, 1}}},
             {bft::Ethernet {} / bft::IPv6 {} / bft::IPv6DstOpts {} /
                  bft::IPv6HopByHop {},
              BF_VERDICT_DROP,
@@ -119,8 +127,8 @@ void ipv6_nexthdr_tcp(void ** /* state */)
                         bf_counter()),
         {
             {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
             {pkt_eh_chain(12), BF_VERDICT_ACCEPT, {{0, 1}}},
@@ -141,8 +149,8 @@ void ipv6_nexthdr_hop(void ** /* state */)
                         bf_counter()),
         {
             {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_in_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_after_hop(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_end_after_hop(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_truncated(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
             {pkt_eh_chain(12), BF_VERDICT_ACCEPT, {{0, 1}}},

@@ -24,7 +24,11 @@ namespace
  *
  * Each chain drops the packets that its rule matches: rule 0 counts them. The
  * policy accepts the other packets, and the parser drops the truncated first
- * fragment. */
+ * fragment.
+ *
+ * Linux reassembles a first fragment from the bytes within its Payload Length:
+ * the parser drops a first fragment whose extension or L4 header ends after
+ * the Payload Length, even if the packet contains the entire header. */
 
 constexpr uint16_t dport = 22;
 
@@ -43,6 +47,24 @@ bft::Packet pkt_tiny_first_frag()
     pkt.len = bft::Ethernet::size() + bft::IPv6::size() +
               bft::IPv6Fragment::size() + 8;
     return pkt;
+}
+
+/* First fragment with two extension headers and the whole TCP header, but a
+ * Payload Length that ends after the first extension header */
+bft::Packet pkt_short_first_frag()
+{
+    return bft::Ethernet {} / bft::IPv6 {.payload_len = 16} /
+           bft::IPv6Fragment {.more = true} / bft::IPv6DstOpts {} /
+           bft::IPv6DstOpts {} / bft::TCP {.dport = dport};
+}
+
+/* First fragment with an extension header and the whole TCP header, but a
+ * Payload Length that ends after the extension header */
+bft::Packet pkt_no_l4_first_frag()
+{
+    return bft::Ethernet {} / bft::IPv6 {.payload_len = 16} /
+           bft::IPv6Fragment {.more = true} / bft::IPv6DstOpts {} /
+           bft::TCP {.dport = dport};
 }
 
 // Second fragment, at offset 8, whose data looks like a TCP header
@@ -66,6 +88,8 @@ void ipv6_frag_tcp_dport(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_no_l4_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
         });
 }
@@ -84,6 +108,8 @@ void ipv6_frag_nexthdr_tcp(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_no_l4_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_DROP, {{0, 1}}},
         });
 }
@@ -102,6 +128,8 @@ void ipv6_frag_l4_proto(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_no_l4_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_DROP, {{0, 1}}},
         });
 }

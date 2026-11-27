@@ -24,9 +24,11 @@ namespace
 constexpr uint16_t dport = 22;
 
 // The Mobility Header is the last header
-bft::Packet pkt_mh()
+bft::Packet pkt_mh(size_t truncation = 0)
 {
-    return bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Mobility {};
+    auto pkt = bft::Ethernet {} / bft::IPv6 {} / bft::IPv6Mobility {};
+    pkt.len -= truncation;
+    return pkt;
 }
 
 // The Mobility Header announces a TCP header
@@ -49,6 +51,7 @@ void ipv6_mh_tcp_dport(void ** /* state */)
                         bf_counter()),
         {
             {pkt_mh(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
+            {pkt_mh(1), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_mh_tcp(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }

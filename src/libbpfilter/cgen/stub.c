@@ -309,6 +309,31 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         EMIT(program, BPF_LDX_MEM(BPF_B, BPF_REG_8, BPF_REG_0,
                                   offsetof(struct ipv6hdr, nexthdr)));
 
+        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l3_offset)));
+        EMIT(program,
+             BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, sizeof(struct ipv6hdr)));
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
+                                  BF_PROG_CTX_OFF(l4_offset)));
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_3, BPF_REG_0,
+                                  offsetof(struct ipv6hdr, payload_len)));
+        EMIT(program, BPF_ENDIAN(BPF_TO_BE, BPF_REG_3, 16));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_2, BPF_REG_3));
+        {
+            /* For a possible jumbogram, the dynptr bounds header reads: use
+             * the packet size as the end of the payload. Don't use a
+             * constant: the verifier would then track the offset of every
+             * extension header precisely, and reach its complexity limit. */
+            _clean_bf_jmpctx_ struct bf_jmpctx nonzero =
+                bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JNE, BPF_REG_3, 0, 0));
+            _clean_bf_jmpctx_ struct bf_jmpctx nohop = bf_jmpctx_get(
+                program, BPF_JMP_IMM(BPF_JNE, BPF_REG_8, IPPROTO_HOPOPTS, 0));
+            EMIT(program, BPF_LDX_MEM(BPF_DW, BPF_REG_2, BPF_REG_10,
+                                      BF_PROG_CTX_OFF(pkt_size)));
+        }
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
+                                  BF_PROG_CTX_OFF(ipv6_payload_end)));
+
         /* Fast path for TCP and UDP: quickly recognize the most used protocol
          * to process them as fast as possible. */
         tcpjmp = bf_jmpctx_get(program,
@@ -361,12 +386,6 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
         // Process IPv6 header, no EH (BPF_REG_8 already contains nexthdr)
         EMIT(program, BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_8,
                                   BF_PROG_CTX_OFF(l4_proto)));
-        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(l3_offset)));
-        EMIT(program,
-             BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, sizeof(struct ipv6hdr)));
-        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
-                                  BF_PROG_CTX_OFF(l4_offset)));
 
         bf_jmpctx_cleanup(&ehjmp);
     }
@@ -405,13 +424,26 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
                       BPF_JMP_IMM(BPF_JEQ, BPF_REG_8, IPPROTO_NONE, 0));
 
     EMIT(program,
+         BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset)));
+    {
+        _clean_bf_jmpctx_ struct bf_jmpctx not_ipv6 = bf_jmpctx_get(
+            program, BPF_JMP_IMM(BPF_JNE, BPF_REG_7, htobe16(ETH_P_IPV6), 0));
+        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_2));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_4));
+        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(ipv6_payload_end)));
+        r = _bf_stub_parser_drop_unless(
+            program, BPF_JMP_REG(BPF_JLE, BPF_REG_1, BPF_REG_3, 0));
+        if (r)
+            return r;
+    }
+
+    EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l4_size)));
 
     // Call bpf_dynptr_slice()
     EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(dynptr)));
-    EMIT(program,
-         BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset)));
     EMIT(program, BPF_MOV64_REG(BPF_REG_3, BPF_REG_10));
     EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l4)));
     EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");

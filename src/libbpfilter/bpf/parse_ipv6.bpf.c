@@ -24,15 +24,15 @@
 
 int bf_parse_ipv6(struct bf_runtime *ctx)
 {
-    struct ipv6hdr *ip6hdr = ctx->l3_hdr;
-    __u8 next_hdr_type = ip6hdr->nexthdr;
+    __u8 next_hdr_type = ((struct ipv6hdr *)ctx->l3_hdr)->nexthdr;
+    __u32 offset = ctx->l4_offset;
+    __u32 payload_end = ctx->ipv6_payload_end;
     __u8 eh = 0;
-
-    ctx->l4_offset = ctx->l3_offset + sizeof(struct ipv6hdr);
 
     for (int i = 0;; ++i) {
         struct ipv6_opt_hdr _ext;
         struct ipv6_opt_hdr *ext;
+        __u8 last_byte;
         __be16 _off;
         __be16 *off;
 
@@ -56,6 +56,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
             eh |= BF_IPV6_EH_MH_MASK;
             break;
         default:
+            ctx->l4_offset = offset;
             ctx->ipv6_eh = eh;
             ctx->l4_proto = next_hdr_type;
             return next_hdr_type;
@@ -65,47 +66,60 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
         if (i == BF_IPV6_EXT_MAX_CHAIN)
             return -1;
 
-        ext =
-            bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset, &_ext, sizeof(_ext));
+        if (offset + sizeof(_ext) > payload_end)
+            return -1;
+        ext = bpf_dynptr_slice(&ctx->dynptr, offset, &_ext, sizeof(_ext));
         if (!ext)
             return -1;
 
         // Hop-by-Hop can only be announced by the IPv6 header.
-        if (ext->nexthdr == IPPROTO_HOPOPTS)
+        __u8 following = ext->nexthdr;
+        if (following == IPPROTO_HOPOPTS)
+            return -1;
+
+        __u32 len = (ext->hdrlen + 1) * 8;
+        if (next_hdr_type == IPPROTO_AH)
+            len = (ext->hdrlen + 2) * 4;
+        else if (next_hdr_type == IPPROTO_FRAGMENT)
+            len = 8; // The second byte is reserved for a Fragment Header.
+
+        // The last byte must exist even if this header ends the walk.
+        if (offset + len > payload_end ||
+            !bpf_dynptr_slice(&ctx->dynptr, offset + len - 1, &last_byte,
+                              sizeof(last_byte)))
             return -1;
 
         /* The Mobility Header is the last header: its Payload Proto must be
          * IPPROTO_NONE (RFC 6275, section 6.1.1), Linux drops the packet
          * otherwise. */
         if (next_hdr_type == IPPROTO_MH) {
-            if (ext->nexthdr != IPPROTO_NONE)
+            if (following != IPPROTO_NONE)
                 return -1;
             ctx->ipv6_eh = eh;
             ctx->l4_proto = IPPROTO_NONE;
             return IPPROTO_NONE;
         }
 
-        if (next_hdr_type == IPPROTO_AH) {
-            ctx->l4_offset += (ext->hdrlen + 2) * 4;
-        } else if (next_hdr_type == IPPROTO_FRAGMENT) {
+        if (next_hdr_type == IPPROTO_FRAGMENT) {
+            /* Jumbograms cannot contain a Fragment Header. With a Payload
+             * Length of 0, only a possible jumbogram reaches this point. */
+            if (((struct ipv6hdr *)ctx->l3_hdr)->payload_len == 0)
+                return -1;
+
             /* A fragment other than the first one doesn't start with the L4
              * header: process it as if it had no L4 protocol. */
-            off = bpf_dynptr_slice(&ctx->dynptr, ctx->l4_offset + 2, &_off,
-                                   sizeof(_off));
+            off =
+                bpf_dynptr_slice(&ctx->dynptr, offset + 2, &_off, sizeof(_off));
             if (!off)
                 return -1;
             if (*off & bpf_htons(BF_IPV6_FRAG_OFFSET_MASK)) {
                 ctx->ipv6_eh = eh;
-                ctx->l4_proto = ext->nexthdr;
+                ctx->l4_proto = following;
                 return IPPROTO_NONE;
             }
-
-            // Fixed size: the second byte is reserved, not a length
-            ctx->l4_offset += 8;
-        } else {
-            ctx->l4_offset += (ext->hdrlen + 1) * 8;
         }
 
-        next_hdr_type = ext->nexthdr;
+        offset += len;
+        next_hdr_type = following;
     }
 }
