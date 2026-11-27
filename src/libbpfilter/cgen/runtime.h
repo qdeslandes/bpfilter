@@ -171,9 +171,9 @@ struct bf_runtime
     /** Offset of the layer 4 protocol header. */
     __u32 bf_aligned(8) l4_offset;
 
-    /** Exclusive end of the IPv6 payload, or the packet size for a possible
-     * jumbogram. */
-    __u32 bf_aligned(8) ipv6_payload_end;
+    /** Exclusive end of the IP payload. When only the packet bounds the
+     * headers: the packet size for IPv6, UINT32_MAX for IPv4. */
+    __u32 bf_aligned(8) ip_payload_end;
 
     /** On ingress, index of the input interface. On egress, index of the
      * output interface. */

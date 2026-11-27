@@ -19,6 +19,7 @@
 
 #include <endian.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <bpfilter/ctx.h>
 #include <bpfilter/elfstub.h>
@@ -38,6 +39,8 @@
 
 // Fragment Offset field of the IPv4 header, after the flags
 #define _BF_IPV4_FRAG_OFFSET_MASK 0x1fffU
+// More Fragments flag of the IPv4 header
+#define _BF_IPV4_MF 0x2000U
 
 /**
  * @brief Generate code to drop the packet unless a condition is true.
@@ -291,12 +294,53 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
 
         /* A fragment other than the first one doesn't start with the L4
          * header: process it as if it had no L4 protocol. */
-        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_1, BPF_REG_0,
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_3, BPF_REG_0,
                                   offsetof(struct iphdr, frag_off)));
-        EMIT(program, BPF_ALU64_IMM(BPF_AND, BPF_REG_1,
-                                    htobe16(_BF_IPV4_FRAG_OFFSET_MASK)));
-        EMIT(program, BPF_JMP_IMM(BPF_JEQ, BPF_REG_1, 0, 1));
+        EMIT(program, BPF_JMP_IMM(BPF_JSET, BPF_REG_3,
+                                  htobe16(_BF_IPV4_FRAG_OFFSET_MASK), 1));
+        EMIT(program, BPF_JMP_A(1));
         EMIT(program, BPF_MOV64_IMM(BPF_REG_8, IPPROTO_NONE));
+
+        EMIT(program, BPF_LDX_MEM(BPF_H, BPF_REG_4, BPF_REG_0,
+                                  offsetof(struct iphdr, tot_len)));
+        EMIT(program, BPF_ENDIAN(BPF_TO_BE, BPF_REG_4, 16));
+        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_4, BPF_REG_2));
+        {
+            /* A possible BIG TCP packet has a zero Total Length and more
+             * than UINT16_MAX bytes at L3. Check the actual buffer size. */
+            _clean_bf_jmpctx_ struct bf_jmpctx nonzero = bf_jmpctx_get(
+                program, BPF_JMP_REG(BPF_JNE, BPF_REG_4, BPF_REG_2, 0));
+            _clean_bf_jmpctx_ struct bf_jmpctx not_tcp = bf_jmpctx_get(
+                program, BPF_JMP_IMM(BPF_JNE, BPF_REG_8, IPPROTO_TCP, 0));
+            _clean_bf_jmpctx_ struct bf_jmpctx fragmented =
+                bf_jmpctx_get(program, BPF_JMP_IMM(BPF_JSET, BPF_REG_3,
+                                                   htobe16(_BF_IPV4_MF), 0));
+
+            EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_10));
+            EMIT(program,
+                 BPF_ALU64_IMM(BPF_ADD, BPF_REG_1, BF_PROG_CTX_OFF(dynptr)));
+            EMIT(program, BPF_ALU64_IMM(BPF_ADD, BPF_REG_2, UINT16_MAX));
+            EMIT(program, BPF_MOV64_REG(BPF_REG_3, BPF_REG_10));
+            EMIT(program,
+                 BPF_ALU64_IMM(BPF_ADD, BPF_REG_3, BF_PROG_CTX_OFF(l4)));
+            EMIT(program, BPF_MOV64_IMM(BPF_REG_4, 1));
+            EMIT_KFUNC_CALL(program, "bpf_dynptr_slice");
+
+            r = _bf_stub_parser_drop_unless(
+                program, BPF_JMP_IMM(BPF_JNE, BPF_REG_0, 0, 0));
+            if (r)
+                return r;
+            EMIT(program, BPF_MOV32_IMM(BPF_REG_4, -1));
+        }
+
+        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_1, BPF_REG_10,
+                                  BF_PROG_CTX_OFF(l4_offset)));
+        r = _bf_stub_parser_drop_unless(
+            program, BPF_JMP_REG(BPF_JGE, BPF_REG_4, BPF_REG_1, 0));
+        if (r)
+            return r;
+        EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_4,
+                                  BF_PROG_CTX_OFF(ip_payload_end)));
     }
 
     {
@@ -332,7 +376,7 @@ int bf_stub_parse_l3_hdr(struct bf_codegen *program)
                                       BF_PROG_CTX_OFF(pkt_size)));
         }
         EMIT(program, BPF_STX_MEM(BPF_W, BPF_REG_10, BPF_REG_2,
-                                  BF_PROG_CTX_OFF(ipv6_payload_end)));
+                                  BF_PROG_CTX_OFF(ip_payload_end)));
 
         /* Fast path for TCP and UDP: quickly recognize the most used protocol
          * to process them as fast as possible. */
@@ -425,18 +469,14 @@ int bf_stub_parse_l4_hdr(struct bf_codegen *program)
 
     EMIT(program,
          BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_10, BF_PROG_CTX_OFF(l4_offset)));
-    {
-        _clean_bf_jmpctx_ struct bf_jmpctx not_ipv6 = bf_jmpctx_get(
-            program, BPF_JMP_IMM(BPF_JNE, BPF_REG_7, htobe16(ETH_P_IPV6), 0));
-        EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_2));
-        EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_4));
-        EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_10,
-                                  BF_PROG_CTX_OFF(ipv6_payload_end)));
-        r = _bf_stub_parser_drop_unless(
-            program, BPF_JMP_REG(BPF_JLE, BPF_REG_1, BPF_REG_3, 0));
-        if (r)
-            return r;
-    }
+    EMIT(program, BPF_MOV64_REG(BPF_REG_1, BPF_REG_2));
+    EMIT(program, BPF_ALU64_REG(BPF_ADD, BPF_REG_1, BPF_REG_4));
+    EMIT(program, BPF_LDX_MEM(BPF_W, BPF_REG_3, BPF_REG_10,
+                              BF_PROG_CTX_OFF(ip_payload_end)));
+    r = _bf_stub_parser_drop_unless(
+        program, BPF_JMP_REG(BPF_JLE, BPF_REG_1, BPF_REG_3, 0));
+    if (r)
+        return r;
 
     EMIT(program,
          BPF_STX_MEM(BPF_B, BPF_REG_10, BPF_REG_4, BF_PROG_CTX_OFF(l4_size)));

@@ -23,7 +23,12 @@ namespace
  *
  * Each chain drops the packets that its rule matches: rule 0 counts them. The
  * policy accepts the other packets, and the parser drops the truncated first
- * fragment. */
+ * fragment.
+ *
+ * Linux reassembles a first fragment from the bytes within its Total Length:
+ * the parser drops a first fragment whose Total Length ends inside the TCP
+ * header, even if the packet contains the whole TCP header. A UDP first
+ * fragment with 8 bytes has its whole L4 header: the rules apply to it. */
 
 constexpr uint16_t dport = 22;
 
@@ -41,6 +46,20 @@ bft::Packet pkt_tiny_first_frag()
                bft::TCP {.dport = dport};
     pkt.len = bft::Ethernet::size() + bft::IPv4::size() + 8;
     return pkt;
+}
+
+// The packet contains a full TCP header, but the Total Length does not.
+bft::Packet pkt_short_first_frag(uint16_t total_len = 28)
+{
+    return bft::Ethernet {} / bft::IPv4 {.tot_len = total_len, .more = true} /
+           bft::TCP {.dport = dport};
+}
+
+// UDP first fragment with the UDP header only
+bft::Packet pkt_udp_first_frag()
+{
+    return bft::Ethernet {} / bft::IPv4 {.more = true} /
+           bft::UDP {.dport = dport};
 }
 
 // Second fragment, at offset 8, whose data looks like a TCP header
@@ -64,7 +83,25 @@ void ipv4_frag_tcp_dport(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(36), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_ACCEPT, {{bft::Policy, 1}}},
+        });
+}
+
+void ipv4_frag_udp_dport(void ** /* state */)
+{
+    bft::assert_prog_run(
+        {BF_HOOK_XDP, BF_HOOK_TC_INGRESS},
+        bf::Chain("ipv4_frag_udp_dport", BF_HOOK_XDP, BF_VERDICT_ACCEPT)
+            << bf::Rule(BF_VERDICT_DROP,
+                        {
+                            bf::Matcher(BF_MATCHER_UDP_DPORT, BF_MATCHER_EQ,
+                                        bft_port_be(dport)),
+                        },
+                        bf_counter()),
+        {
+            {pkt_udp_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
         });
 }
 
@@ -82,6 +119,7 @@ void ipv4_frag_l4_proto(void ** /* state */)
         {
             {pkt_first_frag(), BF_VERDICT_DROP, {{0, 1}}},
             {pkt_tiny_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_short_first_frag(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_next_frag(), BF_VERDICT_DROP, {{0, 1}}},
         });
 }
@@ -92,6 +130,7 @@ int main()
 {
     const CMUnitTest tests[] = {
         cmocka_unit_test(ipv4_frag_tcp_dport),
+        cmocka_unit_test(ipv4_frag_udp_dport),
         cmocka_unit_test(ipv4_frag_l4_proto),
     };
 

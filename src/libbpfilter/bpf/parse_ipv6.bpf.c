@@ -26,7 +26,7 @@ int bf_parse_ipv6(struct bf_runtime *ctx)
 {
     __u8 next_hdr_type = ((struct ipv6hdr *)ctx->l3_hdr)->nexthdr;
     __u32 offset = ctx->l4_offset;
-    __u32 payload_end = ctx->ipv6_payload_end;
+    __u32 payload_end = ctx->ip_payload_end;
     __u8 eh = 0;
 
     for (int i = 0;; ++i) {

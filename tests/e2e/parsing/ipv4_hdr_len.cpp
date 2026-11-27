@@ -12,21 +12,17 @@ extern "C" {
 namespace
 {
 
-/* Verify that the parser ignores the Total Length: rules match the headers
- * written in the packet. The kernel drops the packets whose Total Length is too
- * short for the headers, after XDP and TC ingress, and before the other hooks.
- * The parser drops a packet too short for the fixed IPv4 header, or whose IHL
- * is smaller than this header.
- *
- * Each chain accepts the packets that its rule matches: rule 0 counts them.
- * The parser drops the other packets: the parser drop counter counts them. */
+/* The parser bounds IPv4 and transport headers by the Total Length.
+ * Parser drops occur before rules match either protocol or transport fields. */
 
 constexpr uint16_t dport = 80;
 
 // The headers fit in the Total Length
-bft::Packet pkt_valid()
+bft::Packet pkt_valid(size_t padding = 0)
 {
-    return bft::Ethernet {} / bft::IPv4 {} / bft::TCP {.dport = dport};
+    auto pkt = bft::Ethernet {} / bft::IPv4 {} / bft::TCP {.dport = dport};
+    pkt.len += padding;
+    return pkt;
 }
 
 // The Total Length ends inside the IPv4 header
@@ -57,7 +53,7 @@ bft::Packet pkt_truncated()
     return pkt;
 }
 
-// The Total Length is 0, so the packet bounds the headers
+// A normal-sized TCP packet cannot have a zero Total Length.
 bft::Packet pkt_zero_len()
 {
     return bft::Ethernet {} / bft::IPv4 {.tot_len = 0} /
@@ -78,10 +74,11 @@ void ipv4_tcp_dport(void ** /* state */)
                         bf_counter()),
         {
             {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_in_ip(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_after_ip(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_valid(8), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_ip(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_end_after_ip(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_short_ihl(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
-            {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_zero_len(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }
 
@@ -99,10 +96,10 @@ void ipv4_proto_tcp(void ** /* state */)
                         bf_counter()),
         {
             {pkt_valid(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_in_ip(), BF_VERDICT_ACCEPT, {{0, 1}}},
-            {pkt_end_after_ip(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_end_in_ip(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
+            {pkt_end_after_ip(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
             {pkt_short_ihl(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
-            {pkt_zero_len(), BF_VERDICT_ACCEPT, {{0, 1}}},
+            {pkt_zero_len(), BF_VERDICT_DROP, {{bft::ParserDrop, 1}}},
         });
 }
 
